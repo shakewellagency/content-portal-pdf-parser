@@ -168,6 +168,14 @@ class CoverPhotoAction
                 continue;
             }
             $lockStat = @lstat($directory . '/.lock');
+            if ($lockStat === false) {
+                $current = $this->privateDirectoryStat($directory);
+                if ($this->sameFile($stat, $current) && $current['mtime'] <= $cutoff) {
+                    // rmdir atomically refuses nonempty directories, including a newly created lease.
+                    @rmdir($directory);
+                }
+                continue;
+            }
             if (!$this->regularFileStat($lockStat, $owner) || $lockStat['mtime'] > $cutoff) {
                 continue;
             }
@@ -234,7 +242,8 @@ class CoverPhotoAction
         clearstatcache(true, $path);
         $stat = @lstat($path);
 
-        return $stat !== false && ($stat['mode'] & 0177777) === 0040700 ? $stat : false;
+        return $stat !== false && ($stat['mode'] & 0170000) === 0040000
+            && ($stat['mode'] & 0777) === 0700 ? $stat : false;
     }
 
     private function regularFileStat(array|false $stat, int $owner): bool

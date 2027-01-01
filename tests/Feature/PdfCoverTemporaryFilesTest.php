@@ -214,3 +214,71 @@ it('uses the creator UID namespace while leaving another UID namespace untouched
         @rmdir($base);
     }
 });
+
+it('accepts a private setgid root and workspace', function () use ($makeCoverAction) {
+    $root = sys_get_temp_dir() . '/cover-test-' . bin2hex(random_bytes(16));
+    mkdir($root, 0700);
+    chmod($root, 02700);
+    clearstatcache(true, $root);
+    if ((fileperms($root) & 02000) === 0) {
+        @rmdir($root);
+        $this->markTestSkipped('The filesystem does not retain setgid on directories.');
+    }
+    $action = $makeCoverAction($root);
+    $create = new \ReflectionMethod(CoverPhotoAction::class, 'createTemporaryWorkspace');
+    $remove = new \ReflectionMethod(CoverPhotoAction::class, 'removeTemporaryWorkspace');
+    $lease = null;
+
+    try {
+        [$directory, $lease] = $create->invoke($action);
+        clearstatcache(true, $directory);
+
+        expect(fileperms($directory) & 0777)->toBe(0700);
+        chmod($directory, 02700);
+        clearstatcache(true, $directory);
+        expect(fileperms($directory) & 02000)->toBe(02000);
+    } finally {
+        if (is_resource($lease)) {
+            $remove->invoke($action, $directory, $lease);
+            fclose($lease);
+        }
+        @rmdir($root);
+    }
+    expect(file_exists($directory))->toBeFalse();
+});
+
+it('removes only old empty workspaces without leases', function () use ($makeCoverAction) {
+    $root = sys_get_temp_dir() . '/cover-test-' . bin2hex(random_bytes(16));
+    mkdir($root, 0700);
+    $empty = $root . '/' . str_repeat('a', 32);
+    $nonempty = $root . '/' . str_repeat('b', 32);
+    $recent = $root . '/' . str_repeat('c', 32);
+    foreach ([$empty, $nonempty, $recent] as $path) {
+        mkdir($path, 0700);
+    }
+    file_put_contents($nonempty . '/unrelated', 'synthetic-unrelated-file');
+    touch($empty, time() - 10801);
+    touch($nonempty, time() - 10801);
+    $action = $makeCoverAction($root);
+    $create = new \ReflectionMethod(CoverPhotoAction::class, 'createTemporaryWorkspace');
+    $remove = new \ReflectionMethod(CoverPhotoAction::class, 'removeTemporaryWorkspace');
+    $lease = null;
+
+    try {
+        [$directory, $lease] = $create->invoke($action);
+
+        expect(file_exists($empty))->toBeFalse();
+        expect(file_get_contents($nonempty . '/unrelated'))->toBe('synthetic-unrelated-file');
+        expect(is_dir($recent))->toBeTrue();
+    } finally {
+        if (is_resource($lease)) {
+            $remove->invoke($action, $directory, $lease);
+            fclose($lease);
+        }
+        @unlink($nonempty . '/unrelated');
+        foreach ([$empty, $nonempty, $recent] as $path) {
+            @rmdir($path);
+        }
+        @rmdir($root);
+    }
+});
