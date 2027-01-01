@@ -7,7 +7,7 @@ use Shakewellagency\ContentPortalPdfParser\Features\Packages\Exceptions\FilePath
 
 class GetS3ParserFileTempAction
 {
-    public function execute($package)
+    public function execute($package, string $prefix = 'parser_file_')
     {
         
         $fileContent = Storage::disk(config('shakewell-parser.s3'))->get($package->file_path);
@@ -19,13 +19,32 @@ class GetS3ParserFileTempAction
             throw new FilePathNotFoundException('PDF does not exist on S3');
         }
 
-        $currentTimestamp = now()->timestamp; 
-        $tempHtmlPath = tempnam(sys_get_temp_dir(), "parser_file_{$package->hash}_{$currentTimestamp}_");
-        $parserFile = $tempHtmlPath . '.'.$package->file_type;
-        rename($tempHtmlPath, $parserFile);
+        $tempPath = @tempnam(sys_get_temp_dir(), $prefix);
+        if ($tempPath === false) {
+            throw new \RuntimeException('Unable to create temporary PDF file.');
+        }
 
-        file_put_contents($parserFile, $fileContent);
-        
-        return $parserFile;
+        $parserFile = $tempPath . '.pdf';
+        $renamed = false;
+        $complete = false;
+
+        try {
+            $renamed = @rename($tempPath, $parserFile);
+            if (!$renamed) {
+                throw new \RuntimeException('Unable to prepare temporary PDF file.');
+            }
+
+            if (@file_put_contents($parserFile, $fileContent) !== strlen($fileContent)) {
+                throw new \RuntimeException('Unable to write complete temporary PDF file.');
+            }
+
+            $complete = true;
+
+            return $parserFile;
+        } finally {
+            if (!$complete) {
+                @unlink($renamed ? $parserFile : $tempPath);
+            }
+        }
     }
 }
