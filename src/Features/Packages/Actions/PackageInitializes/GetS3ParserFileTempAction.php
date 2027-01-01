@@ -7,7 +7,7 @@ use Shakewellagency\ContentPortalPdfParser\Features\Packages\Exceptions\FilePath
 
 class GetS3ParserFileTempAction
 {
-    public function execute($package, string $prefix = 'parser_file_')
+    public function execute($package, string $prefix = 'parser_file_', ?string $directory = null)
     {
         
         $fileContent = Storage::disk(config('shakewell-parser.s3'))->get($package->file_path);
@@ -17,6 +17,29 @@ class GetS3ParserFileTempAction
                 'package' => $package->toArray(),
             ]);
             throw new FilePathNotFoundException('PDF does not exist on S3');
+        }
+
+        if ($directory !== null) {
+            $parserFile = $directory . '/input.pdf';
+            $stream = @fopen($parserFile, 'x+b');
+            if ($stream === false) {
+                throw new \RuntimeException('Unable to create temporary PDF file.');
+            }
+
+            $complete = false;
+            try {
+                if (@fwrite($stream, $fileContent) !== strlen($fileContent)) {
+                    throw new \RuntimeException('Unable to write complete temporary PDF file.');
+                }
+                $complete = true;
+
+                return $parserFile;
+            } finally {
+                fclose($stream);
+                if (!$complete) {
+                    @unlink($parserFile);
+                }
+            }
         }
 
         $tempPath = @tempnam(sys_get_temp_dir(), $prefix);
